@@ -22,6 +22,24 @@ def falar(texto, imediato=False, interromper=False):
 
 falar_status = falar
 
+MENSAGEM_APOIO = (
+    "\n\n---\n\n"
+    "Se este programa está ajudando você no seu trabalho, considere uma coisa:\n\n"
+    "Ele é feito, do zero, por um músico cego - pensado pra funcionar 100% por "
+    "teclado e leitor de tela, sem depender de enxergar nada na tela. Cada "
+    "correção e cada recurso novo sai de muitas horas de trabalho voluntário, "
+    "pensando em você e em outros músicos com deficiência visual que também "
+    "precisam de uma ferramenta assim.\n\n"
+    "Se puder, considere fazer uma contribuição via Pix, de qualquer valor - é "
+    "um jeito simples de reconhecer esse trabalho e ajudar a mantê-lo vivo, "
+    "sempre recebendo correções e novidades.\n\n"
+    "Chave Pix (e-mail): michel.teclado@gmail.com\n"
+    "Destinatário: Michel Henrique da Silva\n\n"
+    "Qualquer valor já faz muita diferença. Muito obrigado por usar o MHS "
+    "Style Creator!"
+)
+
+
 def _versao_para_tupla(texto_versao):
     # "1.10.2" -> (1, 10, 2); pedaços não-numéricos (ex: "1.3-beta") viram 0
     # a partir do primeiro caractere não-dígito, pra nunca quebrar a comparação.

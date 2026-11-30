@@ -40,7 +40,7 @@ import MHS_Ots
 # Número da versão do app - um lugar só pra atualizar a cada release (título
 # da janela, fala de abertura, e a tela de Changelog que aparece sozinha na
 # primeira vez que essa versão é aberta, ver mostrar_changelog_se_necessario).
-VERSAO_APP = "2.6"
+VERSAO_APP = "2.6.1"
 
 # Nome do repositório no GitHub (github.com/MHS-Softwares/<REPO_GITHUB>) -
 # usado por verificar_atualizacoes_ao_iniciar / SettingsDialog pra consultar
@@ -54,24 +54,16 @@ REPO_GITHUB = "MHS-Style-Creator"
 # no instalador. A cada nova versão, acrescente uma entrada nova aqui (mais
 # curta/direta que a do Manual, pensada pra ser OUVIDA, não só lida) - o
 # convite pra contribuir (MENSAGEM_APOIO) é comum a todas as versões.
-MENSAGEM_APOIO = (
-    "\n\n---\n\n"
-    "Se este programa está ajudando você no seu trabalho, considere uma coisa:\n\n"
-    "Ele é feito, do zero, por um músico cego - pensado pra funcionar 100% por "
-    "teclado e leitor de tela, sem depender de enxergar nada na tela. Cada "
-    "correção e cada recurso novo sai de muitas horas de trabalho voluntário, "
-    "pensando em você e em outros músicos com deficiência visual que também "
-    "precisam de uma ferramenta assim.\n\n"
-    "Se puder, considere fazer uma contribuição via Pix, de qualquer valor - é "
-    "um jeito simples de reconhecer esse trabalho e ajudar a mantê-lo vivo, "
-    "sempre recebendo correções e novidades.\n\n"
-    "Chave Pix (e-mail): michel.teclado@gmail.com\n"
-    "Destinatário: Michel Henrique da Silva\n\n"
-    "Qualquer valor já faz muita diferença. Muito obrigado por usar o MHS "
-    "Style Creator!"
-)
+# MENSAGEM_APOIO (o convite pra contribuir, comum a todas as versões) mora em MHS_Utils.py: a tela de Changelog e a
+# janela "Atualização disponível" usam a mesma.
+from MHS_Utils import MENSAGEM_APOIO
 
 CHANGELOG_TEXTS = {
+    "2.6.1": (
+        "- A mensagem de apoio (Pix) volta a aparecer quando você atualiza pelo programa: ela vem no fim das novidades da janela \"Atualização disponível\". Depois que as novidades passaram a ser lidas ali, a tela de Changelog, onde a mensagem ficava, deixou de abrir na primeira vez da versão nova.\n"
+        "- Corrigido: a afinação fina e a afinação grossa (RPN 1 e 2) que uma seção manda para a bateria ficavam valendo nas seções seguintes, e a bateria soava desafinada depois de tocar uma delas (como numa Intro C de estilo feito no Style Creator do teclado). Agora, como no teclado, cada entrada de seção parte do que o SInt define: o canal volta ao valor do SInt, ou ao centro do XG quando o SInt não define nada. (Problema apontado por Gabriel Schuck.)\n"
+        "- Corrigido: o alcance do Pitch Bend e a afinação mandados no meio de uma seção não começam mais a volta seguinte do loop já valendo; a cada volta o canal volta ao valor do SInt, igual à Modulation e aos pedais."
+    ),
     "2.6": (
         "- Corrigido: a afinação fina e a afinação grossa (RPN 1 e 2) que uma seção manda para a bateria ficavam valendo nas seções seguintes, e a bateria soava desafinada depois de tocar uma delas (como numa Intro C de estilo feito no Style Creator do teclado). Agora, como no teclado, cada entrada de seção parte do que o SInt define: o canal volta ao valor do SInt, ou ao centro do XG quando o SInt não define nada. (Problema apontado por Gabriel Schuck.)\n"
         "- Corrigido: o alcance do Pitch Bend e a afinação mandados no meio de uma seção não começam mais a volta seguinte do loop já valendo; a cada volta o canal volta ao valor do SInt, igual à Modulation e aos pedais."

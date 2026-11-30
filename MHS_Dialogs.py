@@ -743,7 +743,13 @@ def oferecer_atualizacao(parent_janela, frame, nome_programa, versao_nova, versa
     # Mostra a janela de atualização. Devolve True se o usuário pediu pra
     # instalar (o fechamento do programa + abertura do instalador ficam
     # agendados pra depois que a janela de quem chamou terminar).
-    dlg = AtualizacaoDialog(parent_janela, nome_programa, versao_nova, versao_atual, url_pagina, instalador, novidades)
+    # A mensagem de apoio (Pix) vem junto das novidades: quem atualiza por aqui não vê mais a tela de Changelog (as novidades
+    # já foram lidas), que era onde ela aparecia. Só quando há novidades e a Release não trouxe a mensagem no próprio texto.
+    texto_janela = novidades
+    if novidades and 'pix' not in novidades.lower():
+        from MHS_Utils import MENSAGEM_APOIO
+        texto_janela = novidades + MENSAGEM_APOIO
+    dlg = AtualizacaoDialog(parent_janela, nome_programa, versao_nova, versao_atual, url_pagina, instalador, texto_janela)
     dlg.ShowModal()
     instalar = dlg.resultado == 'instalar'
     arquivo = dlg.arquivo_baixado
