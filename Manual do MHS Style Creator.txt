@@ -2109,9 +2109,48 @@ manda para esses canais (timbre, volume, pan, reverb, chorus, EQ, SysEx de Multi
   no Voice Creator o campo que ninguém mexeu continua como cada parte
   tinha; Esc descarta tudo). A fala diz a propriedade, o valor da parte
   em foco e quantas partes mudaram ("Volume 90, 2 partes").
+- **E**: abre o **Gerenciador de OTS** (abaixo): copiar OTS para outros
+  estilos abertos, para outras posições do mesmo estilo ou a partir de um
+  arquivo, copiar só algumas partes, e trocar dois OTS de lugar.
 - **Esc** (ou o botão Aplicar e fechar): fecha e aplica ao estilo. Dá para
   desfazer com Ctrl+Z. O estilo fica marcado como alterado; ao salvar, os
   One Touch Settings novos vão para o arquivo.
+
+**Gerenciador de OTS (tecla E):** serve para reaproveitar os One Touch
+Settings que você montou num ritmo em outros ritmos, sem refazer parte por
+parte. Cada OTS é uma trilha independente dentro do estilo, então a cópia
+leva tudo: timbres, volumes, oitavas, efeitos DSP e Voice Creator. A tela
+tem listas com caixa de marcação (Espaço marca, Tab passa de uma lista
+para a outra; o título de cada lista é falado ao entrar nela):
+
+- **OTS de origem**: os OTS do estilo atual (OTS 1 a 4, ligados ao Main A
+  a D). Já vem marcado o OTS que estava aberto. Marque um ou mais.
+- **Partes a copiar**: Right 1, Right 2, Right 3 e Left, todas marcadas.
+  Com as quatro marcadas o OTS vai inteiro; desmarcando, só as partes
+  marcadas vão e o resto do OTS de destino fica como estava (por exemplo,
+  levar só a Right 1 e a Left).
+- **Onde colar**: um grupo "Este estilo" e um grupo para cada outra aba
+  aberta (com o nome do estilo), cada um com as posições OTS 1 a 4. Marque
+  as posições que vão receber. Com **um** OTS marcado na origem, ele vai
+  para todas as posições marcadas (dá para colar o mesmo OTS no 1, no 2 e
+  no 3 de uma vez). Com **vários** OTS na origem, marque o mesmo número de
+  posições em cada destino: o primeiro vai para a primeira posição
+  marcada, e assim por diante (marcar os 4 dos dois lados copia todos).
+  Se o número não bater, o programa avisa e não copia nada. Em "Este
+  estilo", colar um OTS nele mesmo não faz nada.
+- **Copiar** (Enter): faz tudo e fala o resultado ("OTS copiados em Pop.sty
+  (1 para 2, 1 para 3)"). A aba que recebeu fica marcada como alterada
+  (asterisco no título); salve nela para gravar no arquivo. Em outra aba, o
+  Ctrl+Z, estando nela, desfaz a cópia. No estilo atual, a cópia vale
+  quando você fecha a janela dos OTS (Esc), e também se desfaz com Ctrl+Z.
+  Um estilo sem OTS ou com menos de 4 recebe OTS novos para completar.
+- **Origem: outro estilo em arquivo**: troca a origem por um arquivo de
+  estilo (.sty) que está no disco, sem precisar abri-lo numa aba; a lista
+  de origem passa a mostrar os OTS desse arquivo.
+- **Trocar dois OTS de lugar**: escolhe dois OTS do estilo atual e troca as
+  posições (por exemplo, o OTS que estava no Main A passa a valer no Main
+  C).
+- **Esc** cancela sem copiar.
 
 **Efeito DSP da parte (tecla D):** é o efeito de inserção que o OTS carrega
 para aquela parte, como a guitarra com distorção que fica no OTS 1. A

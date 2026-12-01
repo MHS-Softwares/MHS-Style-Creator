@@ -40,7 +40,7 @@ import MHS_Ots
 # Número da versão do app - um lugar só pra atualizar a cada release (título
 # da janela, fala de abertura, e a tela de Changelog que aparece sozinha na
 # primeira vez que essa versão é aberta, ver mostrar_changelog_se_necessario).
-VERSAO_APP = "2.6.1"
+VERSAO_APP = "2.7"
 
 # Nome do repositório no GitHub (github.com/MHS-Softwares/<REPO_GITHUB>) -
 # usado por verificar_atualizacoes_ao_iniciar / SettingsDialog pra consultar
@@ -59,6 +59,9 @@ REPO_GITHUB = "MHS-Style-Creator"
 from MHS_Utils import MENSAGEM_APOIO
 
 CHANGELOG_TEXTS = {
+    "2.7": (
+        "- Novo: Gerenciador de OTS (tecla E dentro da janela dos One Touch Settings, Ctrl+Shift+O). Copia OTS de um estilo para outro: marque os OTS de origem, as partes (Right 1, Right 2, Right 3 e Left; com as quatro vai o OTS inteiro) e, em \"Este estilo\" e em cada aba aberta, as posições 1 a 4 que recebem. Um OTS na origem vai para todas as posições marcadas; vários OTS pedem o mesmo número de posições e casam em ordem. Também dá para escolher como origem um estilo em arquivo, sem abri-lo, e trocar dois OTS de lugar. A aba que recebe fica marcada como alterada e a cópia se desfaz com Ctrl+Z."
+    ),
     "2.6.1": (
         "- A mensagem de apoio (Pix) volta a aparecer quando você atualiza pelo programa: ela vem no fim das novidades da janela \"Atualização disponível\". Depois que as novidades passaram a ser lidas ali, a tela de Changelog, onde a mensagem ficava, deixou de abrir na primeira vez da versão nova.\n"
         "- Corrigido: a afinação fina e a afinação grossa (RPN 1 e 2) que uma seção manda para a bateria ficavam valendo nas seções seguintes, e a bateria soava desafinada depois de tocar uma delas (como numa Intro C de estilo feito no Style Creator do teclado). Agora, como no teclado, cada entrada de seção parte do que o SInt define: o canal volta ao valor do SInt, ou ao centro do XG quando o SInt não define nada. (Problema apontado por Gabriel Schuck.)\n"

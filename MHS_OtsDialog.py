@@ -111,7 +111,8 @@ class OtsDialog(wx.Dialog):
         v.Add(wx.StaticText(self, label="&Partes (Cima e Baixo escolhem a parte, Esquerda e Direita a propriedade, + e - mudam, "
                                         "Enter digita, L liga e desliga a parte, D abre o efeito DSP, V abre o Voice Creator da parte, 1 a 4 enviam o OTS ao teclado, S reenvia, "
                                         "Espaço toca a variação, Shift+Espaço marca partes para editar juntas, Shift+Cima e Baixo estendem a marcação, Ctrl+A marca todas, "
-                                        "Shift+Esc desfaz a marcação, Ctrl+Shift+Espaço fala quais estão marcadas, G liga e desliga o registro de MIDI de entrada, "
+                                        "Shift+Esc desfaz a marcação, Ctrl+Shift+Espaço fala quais estão marcadas, E abre o gerenciador de OTS (copiar para outros estilos, trocar de lugar), "
+                                        "G liga e desliga o registro de MIDI de entrada, "
                                         "Esc fecha e aplica):"), 0, wx.LEFT | wx.RIGHT, 10)
         self.lista = wx.ListBox(self, choices=[self._texto_linha(i) for i in range(4)], name="Partes do OTS")
         self.lista.SetSelection(0)
@@ -659,6 +660,17 @@ class OtsDialog(wx.Dialog):
             self.enviar_ots()          # escolher ou tirar o efeito muda por onde a parte vai (teclado ou canal comum)
         wx.CallLater(100, self.lista.SetFocus)
 
+    def abrir_gerenciador(self):
+        """Tecla E: gerenciador de OTS (copiar entre abas, dentro do estilo ou de um arquivo; trocar de lugar; copiar só algumas partes)."""
+        import MHS_OtsGerenciador as G
+        dlg = G.GerenciadorOtsDialog(self, self.frame)
+        try:
+            dlg.ShowModal()
+        finally:
+            dlg.Destroy()
+        self.ots = max(0, min(len(self.secao.trilhas) - 1, self.ots))
+        self._atualizar_todas()
+
     def trocar_ots(self, numero):
         if not 1 <= numero <= len(self.secao.trilhas):
             falar(f"Este estilo tem só {len(self.secao.trilhas)} OTS.", imediato=True)
@@ -736,6 +748,9 @@ class OtsDialog(wx.Dialog):
                     self._enviar_param(a, "Parte ligada")
                 quantas = f"{len(alvos)} partes. " if len(alvos) > 1 else ""
                 falar(f"{quantas}{'Ligada' if novo else 'Desligada'}. {self._resumo_ligadas()}", imediato=True)
+            return
+        if k == ord('E'):
+            self.abrir_gerenciador()
             return
         if k == ord('G'):
             # o menu não abre com esta janela aberta: liga/desliga o registro de MIDI de entrada (midi_in_log.txt)
