@@ -40,7 +40,7 @@ import MHS_Ots
 # Número da versão do app - um lugar só pra atualizar a cada release (título
 # da janela, fala de abertura, e a tela de Changelog que aparece sozinha na
 # primeira vez que essa versão é aberta, ver mostrar_changelog_se_necessario).
-VERSAO_APP = "2.7"
+VERSAO_APP = "2.8"
 
 # Nome do repositório no GitHub (github.com/MHS-Softwares/<REPO_GITHUB>) -
 # usado por verificar_atualizacoes_ao_iniciar / SettingsDialog pra consultar
@@ -59,6 +59,9 @@ REPO_GITHUB = "MHS-Style-Creator"
 from MHS_Utils import MENSAGEM_APOIO
 
 CHANGELOG_TEXTS = {
+    "2.8": (
+        "- Novo: Velocity das notas já gravadas, por seção (tecla V, ou menu Ferramentas). Ajusta o Velocity mínimo e o máximo das notas da seção selecionada, nos canais selecionados, para quando você troca o timbre e o 127 fica forte demais ou puxa uma camada do som que descaracteriza o instrumento (o violão com slider no começo, o harmônico). Se você marcou Entrada (I) e Saída (O) dentro da seção, vale só o trecho marcado. Os dois sliders são iguais aos do Velocity Midi Control: falam \"Mínimo 55\" e \"Máximo 100\" e tocam uma nota de teste a cada ajuste. Na caixa Modo você escolhe: Proporcional (a nota mais fraca vira o mínimo, a mais forte vira o máximo e as do meio se ajustam entre os dois) ou Só limitar (o que passa do máximo desce para o máximo e o que está abaixo do mínimo sobe para o mínimo). O Espaço toca a seção com o Velocity novo, o Enter aplica, o Esc cancela e o Ctrl+Z desfaz."
+    ),
     "2.7": (
         "- Novo: Gerenciador de OTS (tecla E dentro da janela dos One Touch Settings, Ctrl+Shift+O). Copia OTS de um estilo para outro: marque os OTS de origem, as partes (Right 1, Right 2, Right 3 e Left; com as quatro vai o OTS inteiro) e, em \"Este estilo\" e em cada aba aberta, as posições 1 a 4 que recebem. Um OTS na origem vai para todas as posições marcadas; vários OTS pedem o mesmo número de posições e casam em ordem. Também dá para escolher como origem um estilo em arquivo, sem abri-lo, e trocar dois OTS de lugar. A aba que recebe fica marcada como alterada e a cópia se desfaz com Ctrl+Z."
     ),
@@ -3327,6 +3330,63 @@ class StyleCreatorFrame(wx.Frame):
             falar("Cancelado.", imediato=True)
         self._agendar_restaurar_foco(foco_antes)
         dlg.Destroy()
+
+    def _alvo_do_velocity(self):
+        """(nome, canais, tick_ini, tick_fim, usa_io) do ajuste de Velocity das notas gravadas: a SEÇÃO selecionada,
+        nos canais selecionados (ou no canal atual), e só o trecho marcado com I e O quando ele cai dentro da seção.
+        None se a seção ainda não tem conteúdo."""
+        idx = self.sectionList.GetSelection()
+        secs = getattr(self, 'sections_info', [])
+        if idx == wx.NOT_FOUND or not secs or not (0 <= idx < len(secs)):
+            return None
+        sec = secs[idx]
+        if sec.get('start') is None:
+            return None
+        ini, fim = self._limites_da_secao_atual()
+        usa_io = False
+        if self.in_point is not None and self.out_point is not None:
+            a, b = sorted((self.in_point, self.out_point))
+            if b > a and ini <= a and b <= fim:
+                ini, fim, usa_io = a, b, True
+        canais = set(self.canais_selecionados) or {self.canal_atual}
+        nome = sec.get('display_name') or sec.get('name') or "Seção"
+        return nome, canais, ini, fim, usa_io
+
+    def abrir_velocity_trecho(self, event):
+        """Tecla V: Velocity mínimo e máximo nas notas já gravadas da seção selecionada (canais selecionados, trecho I/O)."""
+        if self._recusar_no_canal_de_audio(): return
+        if not getattr(self, 'current_midi_data', None):
+            falar("Abra ou crie um estilo antes de ajustar o velocity.", imediato=True)
+            return
+        alvo = self._alvo_do_velocity()
+        if alvo is None:
+            falar("Esta seção ainda não tem conteúdo - nada para ajustar.", imediato=True)
+            return
+        nome, canais, ini, fim, usa_io = alvo
+        import MHS_VelocityTrecho as vt
+        _, _, quantidade = vt.faixa_de_velocity(self.merged_track_cache, canais, ini, fim)
+        if quantidade == 0:
+            falar("Não há notas nos canais selecionados desta seção.", imediato=True)
+            return
+        foco_antes = wx.Window.FindFocus()
+        # O preview mexe na seção ao vivo; guarda o estado de antes para o desfazer e só o coloca na pilha se confirmar.
+        estado_antes = self._snapshot_state("Velocity das notas")
+        dlg = vt.VelocityTrechoDialog(self, canais, ini, fim, nome, usa_io)
+        if dlg.ShowModal() == wx.ID_OK:
+            self.merged_track_cache = dlg.calcular()
+            if len(self.undo_stack) >= 30: self.undo_stack.pop(0)
+            self.undo_stack.append(estado_antes)
+            self.redo_stack.clear()
+            self.dirty = True
+            self.atualizar_titulo()
+            self.rebuild_sections_from_cache()
+            self.prepare_section_cache()
+            menor, maior = dlg.faixa_nova
+            falar(f"Velocity ajustado em {dlg.aplicadas} notas. Agora de {menor} a {maior}.", imediato=True)
+        else:
+            falar("Velocity das notas cancelado.", imediato=True)
+        dlg.Destroy()
+        self._agendar_restaurar_foco(foco_antes)
 
     def abrir_dsp_global(self, event):
         if not getattr(self, 'current_midi_data', None):
@@ -10236,6 +10296,7 @@ class StyleCreatorFrame(wx.Frame):
         tool_menu.Append(243, "Áudio do Estilo (Audio Style)...\tCtrl+Shift+U")
         tool_menu.Append(262, "Gravar Volume e Pan dentro dos Áudios...\tCtrl+Alt+V")
         tool_menu.Append(263, "Andamento Preciso (BPM com decimais)...\tT")
+        tool_menu.Append(266, "Velocity das Notas Gravadas (Mínimo e Máximo) da Seção...\tV")
         tool_menu.Append(264, "One Touch Settings (OTS)...\tCtrl+Shift+O")
         self.metro_item = tool_menu.AppendCheckItem(104, "Ativar &Metrônomo\tCtrl+M")
 
@@ -10361,6 +10422,7 @@ class StyleCreatorFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.toggle_gravacao, id=116)
         self.Bind(wx.EVT_MENU, self.abrir_conversor_midi, id=129)
         self.Bind(wx.EVT_MENU, self.abrir_velocity_control, id=128)
+        self.Bind(wx.EVT_MENU, self.abrir_velocity_trecho, id=266)
         self.Bind(wx.EVT_MENU, self.abrir_dsp_global, id=179)
         self.Bind(wx.EVT_MENU, self.abrir_dsp_variation, id=180)
         self.Bind(wx.EVT_MENU, self.OnToggleMidiLog, id=240)
@@ -10430,6 +10492,7 @@ class StyleCreatorFrame(wx.Frame):
             (wx.ACCEL_NORMAL, ord('R'), 116),
             (wx.ACCEL_NORMAL, ord('Q'), 141),
             (wx.ACCEL_NORMAL, ord('T'), 263),
+            (wx.ACCEL_NORMAL, ord('V'), 266),
             (wx.ACCEL_CTRL | wx.ACCEL_SHIFT, ord('O'), 264),
             (wx.ACCEL_CTRL, ord('Q'), 142),
             (wx.ACCEL_NORMAL, ord('H'), 143),           

@@ -911,6 +911,7 @@ há como desfazer depois.
 - Ctrl+Q: Quantizar Offline (canal atual)
 - Shift+C: Envelope de Tempo (BPM)
 - H: Humanizar
+- V: Velocity das notas já gravadas da seção (mínimo e máximo)
 - Ctrl+Shift+U: Áudio do Estilo (Audio Style)
 - Ctrl+Shift+O: One Touch Settings (OTS)
 
@@ -991,6 +992,8 @@ outros atalhos listados acima são os mesmos nos dois programas):
 - **Envelope de Automação de CC...** (Shift+E) - ver seção 14.9.
 - **Efeitos Midi...** (Ctrl+K) -
   ver seção 14.13.
+- **Velocity das Notas Gravadas (Mínimo e Máximo) da Seção...** (V) - ver
+  seção 14.18-B.
 - **Converter Estilo de SFF1 para SFF2 (CASM)...** - ver seção 14.20 (só
   menu, sem atalho de teclado).
 - **Travar Estilo Inteiro (Editável)...** e **Destravar Estilo Inteiro
@@ -1502,7 +1505,8 @@ atual.
 
 CheckBox "Ativar Controle de Velocity" + dois sliders (Mínimo e Máximo,
 1-127) - recomprime a faixa dinâmica capturada do teclado físico. Toca
-uma nota de teste a cada ajuste.
+uma nota de teste a cada ajuste. Ele só vale para o que você toca ao vivo;
+para as notas que já estão gravadas na seção, veja a seção 14.18-B (tecla V).
 
 ## 14.15 Conversor MIDI / Roteador (Ctrl+Shift+C)
 
@@ -1631,6 +1635,44 @@ A janela tem três campos:
 O compasso usado é o da própria seção (4/4, 3/4, 6/8...). Uma nota
 gravada a poucos ticks da cabeça também conta como cabeça. O fim da nota
 acompanha o começo, então a duração não muda.
+
+## 14.18-B Velocity das Notas Gravadas da Seção - Mínimo e Máximo (V)
+
+Ajusta o Velocity das notas que já estão gravadas na seção selecionada
+(Intro A, Main B, Ending C...). Serve, por exemplo, quando você troca o
+timbre de um canal e o Velocity 127 fica forte demais ou puxa uma camada do
+som que descaracteriza o instrumento (o violão com slider no começo, o
+harmônico etc.). Como tudo no Style Creator, é por seção: abra o ajuste na
+seção que quer mexer e repita nas outras.
+
+Vale para os canais selecionados (sem nenhum selecionado, vale o canal
+atual) e para a seção que está na tela. Se você marcou Entrada (I) e Saída
+(O) dentro da seção, vale só para o trecho marcado. Só muda o Velocity de
+quem começa a nota: o fim da nota, o tempo e os controles ficam como estão.
+Ctrl+Z desfaz.
+
+Ao abrir (tecla V, ou menu Ferramentas), o foco cai no Velocity Mínimo e o
+programa fala a seção, o canal e quantas notas há, por exemplo: "Main A.
+Canal Bass: 42 notas, Velocity de 50 a 127". Os sliders começam nesses
+valores, então apertar Enter sem mexer não muda nada.
+
+- **Velocity Mínimo** e **Velocity Máximo** (1 a 127): iguais aos do
+  Velocity Midi Control. Cada ajuste fala "Mínimo 55" ou "Máximo 100" e
+  toca uma nota de teste com aquele Velocity no canal. Se você sobe o
+  mínimo acima do máximo, o máximo sobe junto; se desce o máximo abaixo do
+  mínimo, o mínimo desce junto.
+- **Modo**:
+  - *Proporcional* (padrão): a nota mais fraca do trecho passa a valer o
+    mínimo, a mais forte passa a valer o máximo e as do meio se ajustam
+    proporcionalmente entre os dois. Com mínimo 55 e máximo 100, uma nota
+    50 vira 55, uma nota 127 vira 100 e uma 88 fica por volta de 77.
+  - *Só limitar*: o que passa do máximo desce para o máximo e o que está
+    abaixo do mínimo sobe para o mínimo; as notas que já estão dentro da
+    faixa não mudam.
+- **Espaço** toca e para a seção, já com o Velocity novo, e a cada ajuste o
+  loop passa a tocar o resultado (igual ao Humanizar). Ctrl+Espaço pausa.
+- **Enter** aplica e fala "Velocity ajustado em 42 notas. Agora de 55 a
+  100". **Esc** cancela e a seção volta exatamente como estava.
 
 ## 14.19 Alterar Tamanho da Seção (Ctrl+T)
 
