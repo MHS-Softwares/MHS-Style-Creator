@@ -802,6 +802,11 @@ está na tela:
   MIDI, canais, tempo, DSP).
 - **Ctrl+Shift+Z** - Refazer.
 
+Na lista de canais, toques seguidos de mais ou menos (inclusive no Transpose)
+na mesma coluna e nas mesmas tracks, com menos de um segundo e meio entre um
+e outro, contam como um passo só: um Ctrl+Z volta ao valor de antes do
+primeiro toque. Uma pausa, outra coluna ou outra seleção começa um passo novo.
+
 O programa fala o nome da ação desfeita/refeita. **Atenção**: a ação
 "Esvaziar Seção" (Ctrl+Shift+R) é uma exceção deliberada e **não entra**
 nessa pilha - o programa avisa antes de confirmar, justamente porque não

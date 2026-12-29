@@ -50,6 +50,25 @@ _MP_RESERVADOS = {
     0x13, 0x14, 0x72, 0x73,
 } | set(range(0x30, 0x40))
 
+# Controles que ficam valendo no teclado até alguém mandar outro valor: se ele já tem, não precisa ir de novo (ver
+# _teclado_ja_tem). RPN/NRPN e Data Entry ficam de fora, porque dependem da ordem.
+_CCS_DE_ESTADO = frozenset((0, 7, 10, 11, 32, 71, 72, 73, 74, 91, 93, 94))
+# Parâmetro XG de Multi Part (43 1n 4C 08 parte endereço) -> o que ele muda por fora dos controles acima
+_MULTI_PART_PARA_ESTADO = {0x01: 0, 0x02: 32, 0x03: 'pc', 0x0B: 7, 0x0E: 10, 0x12: 93, 0x13: 91,
+                           0x18: 74, 0x19: 71, 0x1A: 73, 0x1C: 72}
+
+
+def _chave_de_estado(msg):
+    """((canal, o quê), valor) das mensagens que mudam um estado do canal; (None, None) para o resto."""
+    if msg.type == 'control_change' and msg.control in _CCS_DE_ESTADO:
+        return (msg.channel, msg.control), msg.value
+    if msg.type == 'program_change':
+        return (msg.channel, 'pc'), msg.program
+    if msg.type == 'pitchwheel':
+        return (msg.channel, 'pb'), msg.pitch
+    return None, None
+
+
 class _SaidaRoteada:
     # Embrulha a porta de saída: tudo que o programa manda passa por
     # MidiEngine._rotear antes de ir pro teclado (ver o comentário lá). O
@@ -62,9 +81,17 @@ class _SaidaRoteada:
         msg = self._motor._rotear(msg)
         # Com a janela do OTS aberta, nada do programa (Play, notas, timbre, SysEx...) chega aos canais dela, de onde quer que
         # venha, nem por redirecionamento do CASM: a conferência é no canal de DESTINO. A janela manda pela porta crua.
-        if self._motor._reservado(msg):
+        motor = self._motor
+        if motor._reservado(msg):
             return
+        # Só na thread que está reafirmando os controles de uma passagem: não vai o que o teclado já tem, nem o que a
+        # cabeça da seção vai mandar logo em seguida.
+        if motor._filtro_thread is not None and motor._filtro_thread == threading.get_ident():
+            chave, valor = _chave_de_estado(msg)
+            if chave is not None and (chave in motor._chaves_da_cabeca or (motor._no_teclado or {}).get(chave) == valor):
+                return
         self._porta.send(msg)
+        motor._anotar_no_teclado(msg)
 
     def __getattr__(self, nome):
         return getattr(self._porta, nome)
@@ -74,6 +101,12 @@ class MidiEngine:
     # Padrões de classe: o roteamento por CASM só liga quando atualizar_roteamento acha algum canal redirecionado.
     _mapa_de_canais = None
     canais_reservados = frozenset()      # ver __init__: canais da porta principal que a janela do OTS reserva
+    # Também na classe: os testes criam o motor sem passar pelo __init__
+    _notas_soando = None                 # {(canal, nota): quantos note_on do Play ainda sem note_off}
+    _resto_loop = None                   # (hora, ticks além do fim) da última volta natural do loop
+    _no_teclado = None                   # {(canal de destino, controle / 'pc' / 'pb'): último valor mandado}
+    _filtro_thread = None                # thread que está reafirmando controles (ver _SaidaRoteada.send)
+    _chaves_da_cabeca = frozenset()      # o que a cabeça da seção que vai tocar define
 
     def __init__(self, main_frame):
         self.main = main_frame
@@ -142,6 +175,78 @@ class MidiEngine:
         if isinstance(porta, _SaidaRoteada):
             porta = porta._porta
         self._saida_roteada = _SaidaRoteada(porta, self) if porta is not None else None
+        self._no_teclado = None             # outra porta: não se sabe o que o teclado tem
+
+    def _anotar_no_teclado(self, msg):
+        """Guarda o que acabou de ir para o teclado (mensagem já roteada) e esquece o que ela pode ter mudado."""
+        tem = self._no_teclado
+        if tem is None:
+            tem = self._no_teclado = {}
+        if msg.type == 'sysex':
+            d = tuple(msg.data)
+            gm = len(d) >= 4 and d[0] == 0x7E and d[2] == 0x09
+            xg = len(d) >= 6 and d[0] == 0x43 and d[2] == 0x4C
+            if gm or (xg and d[3] == 0 and d[4] == 0 and d[5] in (0x7E, 0x7F)):
+                tem.clear()                     # reset: tudo volta ao padrão
+            elif xg and d[3] == 0x08:
+                varios = len(d) > 7             # vários parâmetros seguidos: esquece a parte inteira
+                for chave in list(tem):
+                    if chave[0] == d[4] and (varios or chave[1] == _MULTI_PART_PARA_ESTADO.get(d[5])):
+                        tem.pop(chave, None)
+            return
+        if msg.type == 'control_change' and msg.control == 121:
+            for chave in list(tem):
+                if chave[0] == msg.channel:
+                    tem.pop(chave, None)
+            return
+        chave, valor = _chave_de_estado(msg)
+        if chave is None or tem.get(chave) == valor:
+            return
+        tem[chave] = valor
+        canal, oque = chave
+        if oque in (0, 32):                     # banco novo só vale no próximo Program Change
+            tem.pop((canal, 'pc'), None)
+        elif oque == 'pc':                      # timbre novo: os controles da parte vão de novo
+            for outra in list(tem):
+                if outra[0] == canal and outra[1] not in (0, 32, 'pc'):
+                    tem.pop(outra, None)
+
+    def _teclado_ja_tem(self, msg):
+        """True se mandar esta mensagem (ainda não roteada) não mudaria nada no teclado."""
+        if not self._no_teclado:
+            return False
+        chave, valor = _chave_de_estado(self._rotear(msg))
+        return chave is not None and self._no_teclado.get(chave) == valor
+
+    def _preparar_cabeca(self, msgs, repetindo):
+        """(o que a cabeça da seção define, se a bateria ficou intocada). Intocada = volta do loop em que o kit não muda:
+        só então o banco/Program Change e o Drum Setup da bateria deixam de ser reenviados (o Program Change zera o
+        Drum Setup, então um não pode ir sem o outro)."""
+        canais = getattr(self.main, 'canais', None) or []
+        solo = any(c['Solo'] for c in canais) or getattr(self.main, 'audio_solo', False)
+        baterias = (CANAL_BATERIA_1, CANAL_BATERIA_2)
+        chaves, intocada, tick = set(), repetindo, 0
+        for m in msgs:
+            tick += m.time
+            if m.type == 'sysex':
+                d = tuple(m.data)
+                if tick > 0 and len(d) >= 4 and d[0] == 0x43 and d[2] == 0x4C and d[3] in (0x30, 0x31):
+                    intocada = False
+                continue
+            ch = getattr(m, 'channel', None)
+            if ch is None:
+                continue
+            timbre = m.type == 'program_change' or (m.type == 'control_change' and m.control in (0, 32))
+            if self._parte_de(ch) in baterias:
+                if tick > 0 and (timbre or (m.type == 'control_change' and m.control in (6, 38, 98, 99))):
+                    intocada = False
+                elif tick == 0 and timbre and not self._teclado_ja_tem(m):
+                    intocada = False
+            if tick == 0 and canais and (canais[ch]['Solo'] if solo else not canais[ch]['Mute']):
+                chave, _ = _chave_de_estado(self._rotear(m))
+                if chave is not None:
+                    chaves.add(chave)
+        return chaves, intocada
 
     def atualizar_roteamento(self, nome_secao=None):
         # Lê do CASM pra que canal de DESTINO vai cada canal do arquivo
@@ -256,8 +361,38 @@ class MidiEngine:
             except Exception: 
                 pass
 
+    def _anotar_nota(self, m):
+        """Conta as notas que o Play mandou e ainda não soltou."""
+        if m.type not in ('note_on', 'note_off'):
+            return
+        if self._notas_soando is None:
+            self._notas_soando = {}
+        chave = (m.channel, m.note)
+        if m.type == 'note_on' and m.velocity > 0:
+            self._notas_soando[chave] = self._notas_soando.get(chave, 0) + 1
+        elif chave in self._notas_soando:
+            self._notas_soando[chave] -= 1
+            if not self._notas_soando[chave]:
+                del self._notas_soando[chave]
+
+    def _soltar_notas(self, incluir_bateria):
+        """Manda o note_off do que o Play deixou ligado, sem cortar mais nada."""
+        soando = self._notas_soando
+        if not soando or not self.midi_out:
+            return
+        for chave in sorted(soando):
+            ch, nota = chave
+            if not incluir_bateria and ch in (CANAL_BATERIA_1, CANAL_BATERIA_2):
+                continue
+            for _ in range(soando.pop(chave)):
+                try:
+                    self.midi_out.send(mido.Message('note_off', channel=ch, note=nota, velocity=0))
+                except Exception:
+                    pass
+
     def panic_reset(self):
         self._pedal.reiniciar()
+        self._notas_soando = None            # o All Notes Off abaixo solta tudo
         if self.midi_out:
             for ch in range(TOTAL_CANAIS):
                 try:
@@ -647,6 +782,7 @@ class MidiEngine:
         """All Notes Off e All Sound Off nos canais, pela porta crua: o que estiver soando do estilo cala quando a janela do OTS
         passa a reservá-los."""
         porta = getattr(self.midi_out, '_porta', self.midi_out)
+        self._no_teclado = None                 # a janela do OTS vai mexer nas partes pela porta crua
         if not porta:
             return
         for ch in sorted(canais):
@@ -663,6 +799,7 @@ class MidiEngine:
         if not self.midi_out:
             return
         destinos = set(canais)
+        self._no_teclado = None                 # o que a janela do OTS deixou no teclado não é conhecido
         self.atualizar_roteamento()
         fontes = [ch for ch in range(TOTAL_CANAIS) if self._parte_de(ch) in destinos]
         setup = getattr(self.main, 'midi_setup_msgs', [])
@@ -1329,6 +1466,9 @@ class MidiEngine:
         # automatizou via CC - só esses precisam de reforço (ver o
         # comentário em resetar_ccs_padrao_secao).
         canais_para_reforcar = None
+        canais_reset_proximo = None            # troca de seção tocando: só os canais que a seção anterior automatizou
+        self._no_teclado = None                # começo do Play: a primeira passagem manda tudo
+        comeco_do_play = True
         try:
             while self.playing and self._play_generation == minha_geracao:
                 if canais_para_reforcar is None:
@@ -1338,7 +1478,25 @@ class MidiEngine:
                 # Toda vez que uma passagem NOVA pela seção começa (loop
                 # repetindo, ou trocando de seção) - igual ao SX600 de
                 # verdade reexecutando o SInt a cada entrada de seção.
-                self.resetar_ccs_padrao_secao(canais_para_reforcar)
+                # Na troca de seção não vão os 96 controles dos 16 canais: a rajada entra na fila USB antes da primeira nota
+                # e atrasa a cabeça da seção nova (~14 ms medidos no teclado), abrindo um vão depois do prato.
+                # E nada que o teclado já tem: cada mensagem antes da primeira nota atrasa a cabeça (num estilo com volume nos
+                # 16 canais eram ~150 entre o prato e a volta; no teclado são 7).
+                chaves, bateria_intocada = self._preparar_cabeca(getattr(self.main, 'current_section_msgs', []),
+                                                                 canais_para_reforcar is not None)
+                if self.anchor_tick == 0:
+                    self._chaves_da_cabeca = chaves
+                else:
+                    bateria_intocada = False            # começando no meio: a cabeça não é tocada
+                self._filtro_thread = threading.get_ident()
+                try:
+                    self.resetar_ccs_padrao_secao(canais_para_reforcar if canais_para_reforcar is not None else canais_reset_proximo)
+                finally:
+                    self._filtro_thread = None
+                    self._chaves_da_cabeca = frozenset()
+                canais_reset_proximo = None
+                documento = self.main.current_midi_data
+                trocou_de_secao = False
                 # Mesma distinção usada acima (None = seção nova/trocou,
                 # conjunto = repetição natural da MESMA seção) - reaproveitada
                 # mais abaixo pra decidir se o sysex de cabeça de seção pode
@@ -1386,6 +1544,11 @@ class MidiEngine:
                 _canais_gtr = getattr(self.main, 'canais_guitarra', None)
                 guitarra = _canais_gtr(nome_filtro) if _canais_gtr else {}
                 if not is_repeat_pass:
+                    # Todo Play devolve o Drum Setup do SInt: ele só ia na abertura do ritmo, e se o teclado o perdesse depois
+                    # disso o kit ficava sem o ajuste até reabrir o arquivo.
+                    if comeco_do_play and getattr(self.main, 'canais', None):
+                        self._reenviar_drum_setup_do_sint(range(TOTAL_CANAIS))
+                    comeco_do_play = False
                     self.restaurar_timbres_do_sint(msgs, self.anchor_tick)
                 else:
                     # volta do loop da mesma seção: o timbre não precisa (a seção o reafirma), mas uma RPN mandada no meio da
@@ -1421,6 +1584,12 @@ class MidiEngine:
 
                 float_tick = float(self.anchor_tick)
                 last_time = time.perf_counter()
+                # Volta natural do loop: a passagem nova nasce já com o que passou do fim da anterior e conta o tempo da
+                # preparação dela. Sem isso cada volta recomeçava do zero DEPOIS de preparar tudo, e o atraso se somava.
+                resto, self._resto_loop = self._resto_loop, None
+                if resto is not None and is_repeat_pass and self.anchor_tick == 0 and 0.0 <= resto[1] <= tpq:
+                    float_tick = resto[1]
+                    last_time = resto[0]
 
                 while True:
                     if not self.playing or self.force_reload_loop or self._play_generation != minha_geracao: break
@@ -1430,8 +1599,9 @@ class MidiEngine:
                         self.main.last_idx = current_idx_check
                         self.force_reload_loop = True
                         self.anchor_tick = 0
+                        trocou_de_secao = True
                         break
-                    
+
                     now = time.perf_counter()
                     delta_sec = now - last_time
                     last_time = now
@@ -1443,6 +1613,7 @@ class MidiEngine:
                     if current_tick >= total_section_ticks:
                         current_tick = total_section_ticks
                         is_end_of_loop = True
+                        self._resto_loop = (now, float_tick - total_section_ticks)
 
                     self.current_accumulated_ticks = current_tick
 
@@ -1507,15 +1678,19 @@ class MidiEngine:
                                         if nova_nota is None:
                                             continue            # corda que o acorde não usa
                                         out_msg.note = nova_nota
+                                    # cabeça da seção: o que o teclado já tem não vai de novo (atrasaria as notas)
+                                    ja_tem = (temp_accumulated == 0 and self._teclado_ja_tem(out_msg)
+                                              and (bateria_intocada or self._parte_de(ch) not in (CANAL_BATERIA_1, CANAL_BATERIA_2)))
                                     try:
-                                        if not self._reservado(out_msg):
+                                        if not ja_tem and not self._reservado(out_msg):
                                             self.midi_out.send(out_msg)
+                                            self._anotar_nota(out_msg)
                                     except Exception: pass
                                     if self._eh_troca_de_timbre(msg):
                                         # ver restaurar_timbres_do_sint
                                         self.__dict__.setdefault('_canais_com_timbre_de_secao', set()).add(ch)
                                     self._acompanhar_rpn(msg)
-                                    if msg.type == 'program_change' and self._parte_de(ch) in (CANAL_BATERIA_1, CANAL_BATERIA_2):
+                                    if msg.type == 'program_change' and not ja_tem and self._parte_de(ch) in (CANAL_BATERIA_1, CANAL_BATERIA_2):
                                         # Quando o teclado toca o estilo sozinho, a afinação do Drum Setup do SInt
                                         # continua valendo depois do Program Change de uma seção; recebido pela MIDI,
                                         # o Program Change reinicia o Drum Setup (Data List, pág. 68). Então logo
@@ -1565,7 +1740,7 @@ class MidiEngine:
                                 # resseleciona Bank/Patch de verdade.
                                 d = bytes(msg.data)
                                 eh_drum_setup = len(d) >= 4 and d[0] == 0x43 and d[2] == 0x4C and d[3] in (0x30, 0x31)
-                                if is_repeat_pass and not eh_drum_setup and not getattr(self.main, 'section_has_mid_sysex', True):
+                                if is_repeat_pass and (bateria_intocada or not eh_drum_setup) and not getattr(self.main, 'section_has_mid_sysex', True):
                                     pass
                                 else:
                                     try:
@@ -1575,6 +1750,10 @@ class MidiEngine:
                         else: break 
                     
                     if is_end_of_loop:
+                        # Num estilo feito no teclado, o note-off de um pad que atravessa a seção toda fica EXATAMENTE no
+                        # tick do fim, que o arquivo guarda no começo da seção seguinte: sem soltar aqui, a volta seguinte
+                        # ligava as notas de novo por cima das presas. A bateria fica soando (cauda do prato).
+                        self._soltar_notas(incluir_bateria=False)
                         break
 
                     time.sleep(0.001)
@@ -1588,11 +1767,19 @@ class MidiEngine:
                 except Exception: pass
                 if self.force_reload_loop:
                     self.force_reload_loop = False
-                    self.panic_reset()
+                    if trocou_de_secao and self.main.current_midi_data is documento:
+                        # Troca de seção no mesmo estilo: como o teclado, solta só o que está ligado (o prato continua
+                        # soando) e reafirma o padrão só dos canais que a seção que saiu automatizou.
+                        self._soltar_notas(incluir_bateria=True)
+                        canais_reset_proximo = {
+                            m.channel for m in msgs
+                            if (m.type == 'control_change' and m.control in (7, 10, 11, 91, 93)) or m.type == 'pitchwheel'
+                        }
+                    else:
+                        self.panic_reset()
                     # Troca de seção/recarga forçada: a passagem seguinte é
-                    # de conteúdo DIFERENTE - não dá pra reaproveitar "quem
-                    # automatizou o quê" desta aqui. Reforço completo (os
-                    # 16 canais) da próxima vez, por segurança.
+                    # de conteúdo DIFERENTE (timbres e sysex vão de novo). Os
+                    # controles: os 16 canais, menos na troca de seção acima.
                     canais_para_reforcar = None
                     continue
 

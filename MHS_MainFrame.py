@@ -40,7 +40,7 @@ import MHS_Ots
 # Número da versão do app - um lugar só pra atualizar a cada release (título
 # da janela, fala de abertura, e a tela de Changelog que aparece sozinha na
 # primeira vez que essa versão é aberta, ver mostrar_changelog_se_necessario).
-VERSAO_APP = "2.8"
+VERSAO_APP = "2.9"
 
 # Nome do repositório no GitHub (github.com/MHS-Softwares/<REPO_GITHUB>) -
 # usado por verificar_atualizacoes_ao_iniciar / SettingsDialog pra consultar
@@ -59,6 +59,12 @@ REPO_GITHUB = "MHS-Style-Creator"
 from MHS_Utils import MENSAGEM_APOIO
 
 CHANGELOG_TEXTS = {
+    "2.9": (
+        "- Melhorado: a volta do loop ficou bem mais parecida com a do teclado. O programa não repete mais, no começo da seção, o que o teclado já tem, então o espaço entre o prato do fim e o começo da volta diminuiu, e o atraso não se acumula de uma volta para outra. A troca de seção também ficou mais enxuta, sem cortar as notas que ainda estão soando.\n"
+        "- Corrigido: na volta do loop, notas (como as do Pad) não ficam mais presas.\n"
+        "- Melhorado: mais e menos nas colunas (Volume, Pan, Reverb, Transpose e as outras) com várias tracks selecionadas respondem na hora. Toques seguidos na mesma coluna e nas mesmas tracks viram um passo só do Ctrl+Z.\n"
+        "- Cada Play agora devolve ao teclado o ajuste de Drum Setup do SInt."
+    ),
     "2.8": (
         "- Novo: Velocity das notas já gravadas, por seção (tecla V, ou menu Ferramentas). Ajusta o Velocity mínimo e o máximo das notas da seção selecionada, nos canais selecionados, para quando você troca o timbre e o 127 fica forte demais ou puxa uma camada do som que descaracteriza o instrumento (o violão com slider no começo, o harmônico). Se você marcou Entrada (I) e Saída (O) dentro da seção, vale só o trecho marcado. Os dois sliders são iguais aos do Velocity Midi Control: falam \"Mínimo 55\" e \"Máximo 100\" e tocam uma nota de teste a cada ajuste. Na caixa Modo você escolhe: Proporcional (a nota mais fraca vira o mínimo, a mais forte vira o máximo e as do meio se ajustam entre os dois) ou Só limitar (o que passa do máximo desce para o máximo e o que está abaixo do mínimo sobe para o mínimo). O Espaço toca a seção com o Velocity novo, o Enter aplica, o Esc cancela e o Ctrl+Z desfaz."
     ),
@@ -3079,6 +3085,18 @@ class StyleCreatorFrame(wx.Frame):
         self.undo_stack.append(self._snapshot_state(action_name))
         self.redo_stack.clear()
 
+    def save_state_de_ajuste(self, action_name, chave):
+        # Toques seguidos de + ou - na mesma coluna e nos mesmos canais são UM passo do Desfazer: copiar o estilo inteiro a
+        # cada toque atrasava a resposta, e trinta toques apagavam todo o histórico anterior.
+        agora = time.monotonic()
+        ultimo = getattr(self, '_ultimo_ajuste', None)
+        if (ultimo and ultimo[0] == chave and agora - ultimo[2] < 1.5 and self.undo_stack
+                and self.undo_stack[-1] is ultimo[1] and not self.redo_stack):
+            self._ultimo_ajuste = (chave, ultimo[1], agora)
+            return
+        self.save_state(action_name)
+        self._ultimo_ajuste = (chave, self.undo_stack[-1], agora)
+
     def redo(self, event):
         if self.playing: self.OnTogglePlay(None)
         if not self.redo_stack: falar("Nada para refazer.", imediato=True); return
@@ -5395,13 +5413,18 @@ class StyleCreatorFrame(wx.Frame):
         return props
 
     def limpar_eventos_locais(self, ch, prop):
-        if not getattr(self, 'merged_track_cache', None): return
-        abs_msgs, modificado = self._normalizar_propriedade_generico(self.merged_track_cache, self.sections_info, self.canais, ch, prop)
+        self.limpar_eventos_locais_em_lote([(ch, prop)])
+
+    def limpar_eventos_locais_em_lote(self, alvos):
+        # 'alvos' = lista de (canal, propriedade). Tudo é acertado numa passada só e o estilo é remontado UMA vez: fazendo
+        # canal por canal, cada toque de + ou - com várias tracks selecionadas levava quase meio segundo.
+        if not alvos or not getattr(self, 'merged_track_cache', None): return
+        abs_msgs, modificado = self._normalizar_propriedades_em_lote(self.merged_track_cache, self.sections_info, self.canais, alvos)
         if modificado:
             abs_msgs = self.remover_duplicatas_estado(abs_msgs)
             self.rebuild_from_abs_list(abs_msgs)
 
-    def _normalizar_propriedade_generico(self, merged_track_cache, sections_info, canais, ch, prop):
+    def _normalizar_propriedades_em_lote(self, merged_track_cache, sections_info, canais, alvos):
         # O mesmo algoritmo de limpar_eventos_locais, mas recebendo a
         # trilha/seções/canais como parâmetro em vez de sempre usar self.X -
         # assim dá pra reaproveitar tanto pra aba ao vivo quanto pro
@@ -5416,113 +5439,110 @@ class StyleCreatorFrame(wx.Frame):
             return [], False
 
         from MHS_Utils import CC_BANK_MSB, CC_BANK_LSB, CC_VOLUME, CC_PAN, CC_EXPRESSION, CC_REVERB, CC_CHORUS
+        from bisect import bisect_right
         import mido
 
-        c = canais[ch]
-        total_len = sum(m.time for m in merged_track_cache)
-        
-        inicio_janela = {}
-        for i, start in enumerate(starts):
-            inicio_janela[start] = 0 if i == 0 else start
-        
-        limite_secao = {}
-        for i, start in enumerate(starts):
-            fim_secao = starts[i + 1] if i + 1 < len(starts) else total_len
-            busca_desde = inicio_janela[start]
-            curr_t = 0
-            limite = fim_secao
-            for msg in merged_track_cache:
-                curr_t += msg.time
-                if curr_t < busca_desde: continue
-                if curr_t >= fim_secao: break
-                if msg.type == 'note_on' and getattr(msg, 'velocity', 0) > 0:
-                    limite = curr_t
-                    break
-            limite_secao[start] = limite
-        
-        def bate_e_canal(msg):
-            # Devolve True se essa msg é o prop pedido, NESTE canal - SysEx
-            # (Grave/Agudo) não tem .channel, o canal mora no próprio
-            # endereço (d[4]), então não dá pra usar getattr(msg,'channel')
-            # igual as outras propriedades, que são todas CC/Program Change.
-            if prop in ("Grave", "Agudo"):
-                if msg.type != 'sysex': return False
-                d = bytes(msg.data)
-                addr = 0x72 if prop == "Grave" else 0x73
-                return len(d) >= 7 and d[0] == 0x43 and d[2] == 0x4C and d[3] == 0x08 and d[4] == ch and d[5] == addr
-            if getattr(msg, 'channel', -1) != ch: return False
-            if prop == "Bank" and msg.type == 'control_change' and msg.control in [CC_BANK_MSB, CC_BANK_LSB]: return True
-            if prop == "Patch" and msg.type == 'program_change': return True
-            if prop == "Volume" and msg.type == 'control_change' and msg.control == CC_VOLUME: return True
-            if prop == "Pan" and msg.type == 'control_change' and msg.control == CC_PAN: return True
-            if prop == "Expression" and msg.type == 'control_change' and msg.control == CC_EXPRESSION: return True
-            if prop == "Reverb" and msg.type == 'control_change' and msg.control == CC_REVERB: return True
-            if prop == "Chorus" and msg.type == 'control_change' and msg.control == CC_CHORUS: return True
-            return False
-        
-        abs_msgs = []
+        alvos = list(dict.fromkeys(alvos))
+        pedidos = set(alvos)
+        cc_map = {"Volume": CC_VOLUME, "Pan": CC_PAN, "Expression": CC_EXPRESSION, "Reverb": CC_REVERB, "Chorus": CC_CHORUS}
+        prop_do_cc = {cc: prop for prop, cc in cc_map.items()}
+        prop_do_cc[CC_BANK_MSB] = prop_do_cc[CC_BANK_LSB] = "Bank"
+        prop_do_endereco = {0x72: "Grave", 0x73: "Agudo"}
+
+        # Janela de cada seção: do começo dela até a primeira nota (a primeira seção começa no tick 0).
+        inicios = [0] + starts[1:]
+        tempos = []
+        notas = []
         curr_t = 0
-        modificado = False
-        secoes_com_bank_msb = set()
-        secoes_com_bank_lsb = set()
-        secoes_com_prop = set()
-        
         for msg in merged_track_cache:
             curr_t += msg.time
+            tempos.append(curr_t)
+            if msg.type == 'note_on' and msg.velocity > 0:
+                notas.append(curr_t)
+        total_len = curr_t
+        limites = []
+        for i, inicio in enumerate(inicios):
+            fim_secao = starts[i + 1] if i + 1 < len(starts) else total_len
+            k = bisect_right(notas, inicio - 1)
+            limites.append(notas[k] if k < len(notas) and notas[k] < fim_secao else fim_secao)
 
-            secao_atual = None
-            for start in starts:
+        abs_msgs = []
+        modificado = False
+        com_bank_msb = set()
+        com_bank_lsb = set()
+        com_prop = set()
+
+        for curr_t, msg in zip(tempos, merged_track_cache):
+            chave = None
+            tipo = msg.type
+            if tipo == 'control_change':
+                chave = (msg.channel, prop_do_cc.get(msg.control))
+            elif tipo == 'program_change':
+                chave = (msg.channel, "Patch")
+            elif tipo == 'sysex':
+                # SysEx (Grave/Agudo) não tem .channel: o canal mora no próprio endereço (d[4]).
+                d = msg.data
+                if len(d) >= 7 and d[0] == 0x43 and d[2] == 0x4C and d[3] == 0x08:
+                    chave = (d[4], prop_do_endereco.get(d[5]))
+
+            if chave in pedidos:
                 # O AJUSTE: inclui o instante exato do limite na faixa local -
                 # antes, uma reafirmação de Banco/Patch que caísse bem no mesmo
                 # tick da primeira nota da seção (comum em arquivos reais, como
                 # vimos agora) ficava de fora por 1 tick de diferença.
-                if inicio_janela[start] <= curr_t <= limite_secao[start]:
-                    secao_atual = start
-                    break
-            
-            if secao_atual is not None and bate_e_canal(msg):
-                modificado = True
-                if prop == "Bank":
-                    if msg.control == CC_BANK_MSB:
-                        msg = msg.copy(value=c["Bank"] // 128)
-                        secoes_com_bank_msb.add(secao_atual)
+                i = bisect_right(inicios, curr_t) - 1
+                secao = None
+                if i > 0 and curr_t <= limites[i - 1]:
+                    secao = starts[i - 1]
+                elif i >= 0 and curr_t <= limites[i]:
+                    secao = starts[i]
+                if secao is not None:
+                    modificado = True
+                    ch, prop = chave
+                    c = canais[ch]
+                    marca = (ch, prop, secao)
+                    if prop == "Bank":
+                        if msg.control == CC_BANK_MSB:
+                            msg = msg.copy(value=c["Bank"] // 128)
+                            com_bank_msb.add(marca)
+                        else:
+                            msg = msg.copy(value=c["Bank"] % 128)
+                            com_bank_lsb.add(marca)
+                    elif prop == "Patch":
+                        msg = msg.copy(program=c["Patch"])
+                        com_prop.add(marca)
+                    elif prop in ("Grave", "Agudo"):
+                        addr = 0x72 if prop == "Grave" else 0x73
+                        msg = msg.copy(data=(0x43, 0x10, 0x4C, 0x08, ch, addr, c[prop]))
+                        com_prop.add(marca)
                     else:
-                        msg = msg.copy(value=c["Bank"] % 128)
-                        secoes_com_bank_lsb.add(secao_atual)
-                elif prop == "Patch":
-                    msg = msg.copy(program=c["Patch"])
-                    secoes_com_prop.add(secao_atual)
-                elif prop in ("Grave", "Agudo"):
-                    addr = 0x72 if prop == "Grave" else 0x73
-                    msg = msg.copy(data=(0x43, 0x10, 0x4C, 0x08, ch, addr, c[prop]))
-                    secoes_com_prop.add(secao_atual)
-                else:
-                    msg = msg.copy(value=c[prop])
-                    secoes_com_prop.add(secao_atual)
-                    
+                        msg = msg.copy(value=c[prop])
+                        com_prop.add(marca)
+
             abs_msgs.append((curr_t, msg))
-        
-        cc_map = {"Volume": CC_VOLUME, "Pan": CC_PAN, "Expression": CC_EXPRESSION, "Reverb": CC_REVERB, "Chorus": CC_CHORUS}
-        for start in starts:
-            ponto_insercao = inicio_janela[start] if inicio_janela[start] > 0 else start
-            if prop == "Bank":
-                if start not in secoes_com_bank_msb:
-                    abs_msgs.append((ponto_insercao, mido.Message('control_change', channel=ch, control=CC_BANK_MSB, value=c["Bank"] // 128)))
-                    modificado = True
-                if start not in secoes_com_bank_lsb:
-                    abs_msgs.append((ponto_insercao, mido.Message('control_change', channel=ch, control=CC_BANK_LSB, value=c["Bank"] % 128)))
-                    modificado = True
-            elif prop == "Patch":
-                if start not in secoes_com_prop:
+
+        for ch, prop in alvos:
+            c = canais[ch]
+            for i, start in enumerate(starts):
+                ponto_insercao = inicios[i] if inicios[i] > 0 else start
+                marca = (ch, prop, start)
+                if prop == "Bank":
+                    if marca not in com_bank_msb:
+                        abs_msgs.append((ponto_insercao, mido.Message('control_change', channel=ch, control=CC_BANK_MSB, value=c["Bank"] // 128)))
+                        modificado = True
+                    if marca not in com_bank_lsb:
+                        abs_msgs.append((ponto_insercao, mido.Message('control_change', channel=ch, control=CC_BANK_LSB, value=c["Bank"] % 128)))
+                        modificado = True
+                elif marca in com_prop:
+                    continue
+                elif prop == "Patch":
                     abs_msgs.append((ponto_insercao, mido.Message('program_change', channel=ch, program=c["Patch"])))
                     modificado = True
-            elif prop in ("Grave", "Agudo"):
-                if start not in secoes_com_prop:
+                elif prop in ("Grave", "Agudo"):
                     addr = 0x72 if prop == "Grave" else 0x73
                     abs_msgs.append((ponto_insercao, mido.Message('sysex', data=(0x43, 0x10, 0x4C, 0x08, ch, addr, c[prop]))))
                     modificado = True
-            elif prop in cc_map:
-                if start not in secoes_com_prop:
+                elif prop in cc_map:
                     abs_msgs.append((ponto_insercao, mido.Message('control_change', channel=ch, control=cc_map[prop], value=c[prop])))
                     modificado = True
 
@@ -5568,16 +5588,16 @@ class StyleCreatorFrame(wx.Frame):
             return set(self.canais_selecionados)
         return {self.canal_atual}
 
-    def _transpor_notas_canal(self, ch, semitons):
-        """Soma 'semitons' a TODAS as notas do canal, em TODAS as seções do
-        estilo (a trilha inteira). Devolve quantas notas mudaram."""
-        if not semitons or not getattr(self, 'merged_track_cache', None):
+    def _transpor_notas_canais(self, deltas):
+        """deltas = {canal: semitons}. Soma em TODAS as notas desses canais, em TODAS as seções do estilo (a trilha
+        inteira), numa passada só. Devolve quantas notas mudaram."""
+        if not deltas or not getattr(self, 'merged_track_cache', None):
             return 0
         trilha = self.merged_track_cache
         mudou = 0
         for i, m in enumerate(trilha):
-            if m.type in ('note_on', 'note_off') and getattr(m, 'channel', -1) == ch:
-                nova = max(0, min(127, m.note + semitons))
+            if m.type in ('note_on', 'note_off') and m.channel in deltas:
+                nova = max(0, min(127, m.note + deltas[m.channel]))
                 if nova != m.note:
                     trilha[i] = m.copy(note=nova)
                     mudou += 1
@@ -5593,9 +5613,13 @@ class StyleCreatorFrame(wx.Frame):
         if not getattr(self, 'merged_track_cache', None):
             falar("Abra ou crie um estilo antes de transpor.", imediato=True)
             return
-        self.save_state("Transpose do Canal")
+        if incremento is not None:
+            self.save_state_de_ajuste("Transpose do Canal", ("Transpose", frozenset(alvos)))
+        else:
+            self.save_state("Transpose do Canal")
         ch_foco = self.canal_atual
         novo_foco = self.canais[ch_foco].get("Transpose", 0)
+        deltas = {}
         for ch in sorted(alvos):
             c = self.canais[ch]
             antigo = c.get("Transpose", 0)
@@ -5603,13 +5627,16 @@ class StyleCreatorFrame(wx.Frame):
             alvo_v = max(-24, min(24, alvo_v))
             delta = alvo_v - antigo
             if delta:
-                self._transpor_notas_canal(ch, delta)
+                deltas[ch] = delta
                 c["Transpose"] = alvo_v
             if ch == ch_foco:
                 novo_foco = alvo_v
-        self.dirty = True
-        self.atualizar_titulo()
-        self.rebuild_from_abs_list(self._trilha_para_abs_list())
+        self._transpor_notas_canais(deltas)
+        abs_list, t = [], 0
+        for m in self.merged_track_cache:        # sem copiar: o Desfazer já guardou a cópia dele
+            t += m.time
+            abs_list.append((t, m))
+        self.rebuild_from_abs_list(abs_list)
         falar(f"Transpose {novo_foco}", imediato=True)
 
     def _trilha_para_abs_list(self):
@@ -5723,8 +5750,7 @@ class StyleCreatorFrame(wx.Frame):
             self.enviar_midi_param(p, c[p], ch)
         self._enviar_voice_creator_ao_vivo(ch, c["VoiceCreator"])
         # No arquivo: as colunas e o Voice Creator ficam prontos pra salvar
-        for p in simples:
-            self.limpar_eventos_locais(ch, p)
+        self.limpar_eventos_locais_em_lote([(ch, p) for p in simples])
         self.aplicar_voice_creator(ch, dict(c["VoiceCreator"]))
         self.dirty = True
         self.atualizar_titulo()
@@ -5771,8 +5797,7 @@ class StyleCreatorFrame(wx.Frame):
                 self.enviar_midi_param(p, dst[p], alvo)
             # Tira dos trechos de cada seção qualquer valor "carimbado" que
             # ainda mandasse no lugar do que acabou de ser copiado.
-            for p in simples:
-                self.limpar_eventos_locais(alvo, p)
+            self.limpar_eventos_locais_em_lote([(alvo, p) for p in simples])
             # Bateria / Voice Creator: grava de verdade no arquivo
             for chave in ("DrumParams", "CustomDrumMap", "DrumParamsNRPN", "VoiceCreator"):
                 if chave in src:
@@ -5799,7 +5824,8 @@ class StyleCreatorFrame(wx.Frame):
             self._alterar_transpose_canais(self.expandir_link(self._alvos_edicao_canal()), incremento=incremento)
             return
 
-        self.save_state("Edição de Propriedade do Canal")
+        alvos_edicao = self._alvos_edicao_canal()
+        self.save_state_de_ajuste("Edição de Propriedade do Canal", (p, frozenset(alvos_edicao)))
         from MHS_Utils import VALOR_MIN_MIDI, VALOR_MAX_MIDI
         if p == "Bank": min_v, max_v = 0, 16384
         else: min_v, max_v = VALOR_MIN_MIDI, VALOR_MAX_MIDI
@@ -5807,7 +5833,7 @@ class StyleCreatorFrame(wx.Frame):
         # Cada canal alvo recebe o MESMO delta em cima do SEU PRÓPRIO valor
         # (preserva a diferença relativa entre eles - ex.: 100/101/102/103/104
         # todos +2 viram 102/103/104/105/106), não um valor único forçado.
-        alvos_edicao = self._alvos_edicao_canal()
+        acertar = []
         for ch in alvos_edicao:
             c = self.canais[ch]
             c[p] = max(min_v, min(max_v, c[p] + incremento))
@@ -5820,9 +5846,10 @@ class StyleCreatorFrame(wx.Frame):
             else:
                 self.enviar_midi_param(p, c[p], ch)
             # A MÁGICA: Limpa o carimbo das seções locais!
-            self.limpar_eventos_locais(ch, p)
-            self.espelhar_no_link(ch, p, alvos_edicao)
+            acertar.append((ch, p))
+            self.espelhar_no_link(ch, p, alvos_edicao, acertar)
 
+        self.limpar_eventos_locais_em_lote(acertar)
         self.dirty = True
         self.atualizar_titulo()
         self.atualizar_status_canal(falar_prop=True)
@@ -5879,13 +5906,15 @@ class StyleCreatorFrame(wx.Frame):
                     if p == "Bank": min_v, max_v = 0, 16384
                     else: min_v, max_v = VALOR_MIN_MIDI, VALOR_MAX_MIDI
                     v = max(min_v, min(max_v, v))
+                    acertar = []
                     for alvo in alvos:
                         cc = self.canais[alvo]
                         cc[p] = v
                         self.enviar_midi_param(p, v, alvo)
                         # A MÁGICA: Limpa o carimbo das seções locais!
-                        self.limpar_eventos_locais(alvo, p)
-                        self.espelhar_no_link(alvo, p, alvos)
+                        acertar.append((alvo, p))
+                        self.espelhar_no_link(alvo, p, alvos, acertar)
+                    self.limpar_eventos_locais_em_lote(acertar)
                     self.dirty = True
                     self.atualizar_titulo()
                     from MHS_Utils import falar
@@ -8086,7 +8115,9 @@ class StyleCreatorFrame(wx.Frame):
         track = []
         last_t = 0
         for t, msg in abs_list:
-            msg.time = int(round(t - last_t))
+            delta = int(round(t - last_t))
+            if msg.time != delta:        # atribuir no mido é caro (valida o valor) e quase nada muda de uma vez para outra
+                msg.time = delta
             track.append(msg)
             last_t = t
         return track
@@ -8564,8 +8595,10 @@ class StyleCreatorFrame(wx.Frame):
         old_sel = self.sectionList.GetSelection()
         old_str = self.sectionList.GetStringSelection() if old_sel != wx.NOT_FOUND else ""
         self.sections_info = self.build_full_section_list()
-        self.sectionList.Clear()
-        for s in self.sections_info: self.sectionList.Append(s['display_name'])
+        nomes = [s['display_name'] for s in self.sections_info]
+        if list(self.sectionList.GetStrings()) != nomes:
+            self.sectionList.Clear()
+            for nome in nomes: self.sectionList.Append(nome)
         if self.sections_info:
             if forcar_idx is not None and 0 <= forcar_idx < len(self.sections_info):
                 self.sectionList.SetSelection(forcar_idx)
@@ -8749,7 +8782,7 @@ class StyleCreatorFrame(wx.Frame):
         outros = " e ".join(str(x + 1) for x in grupo if x != ch)
         return f"{'Ligado' if self.link_ligado(ch) else 'Desligado'}, com o canal {outros}"
 
-    def espelhar_no_link(self, ch, prop, alvos_ja_editados):
+    def espelhar_no_link(self, ch, prop, alvos_ja_editados, acertar=None):
         """Depois de mudar 'prop' em 'ch', copia o valor para os canais linkados (e manda ao teclado)."""
         for parceiro in self.parceiros_de_link(ch):
             if parceiro in alvos_ja_editados:
@@ -8760,7 +8793,10 @@ class StyleCreatorFrame(wx.Frame):
                 self.enviar_midi_param("Patch", self.canais[parceiro]["Patch"], parceiro)
             else:
                 self.enviar_midi_param(prop, self.canais[parceiro][prop], parceiro)
-            self.limpar_eventos_locais(parceiro, prop)
+            if acertar is None:
+                self.limpar_eventos_locais(parceiro, prop)
+            else:
+                acertar.append((parceiro, prop))
 
     def canais_guitarra(self, nome_secao):
         """{canal: deslocamento da raiz} dos canais com NTR = Guitar na seção (o programa toca as notas-fonte
