@@ -1816,8 +1816,11 @@ class MidiEngine:
 
                 current_idx = getattr(self.main, '_active_section_idx', 0)
                 if getattr(self.main, 'last_idx', -1) != current_idx:
-                    wx.CallAfter(self.main.prepare_section_cache, current_idx)
+                    # Trocou de seção bem na virada: a passagem seguinte é de uma seção NOVA, não a repetição desta
+                    # (timbres, SysEx e Drum Setup dela têm de ir). As mensagens já vieram prontas de quem trocou.
                     self.main.last_idx = current_idx
+                    canais_reset_proximo = canais_para_reforcar
+                    canais_para_reforcar = None
                     
         except Exception as e: 
             self.playing = False

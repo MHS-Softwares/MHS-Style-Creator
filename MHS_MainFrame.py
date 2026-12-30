@@ -40,7 +40,7 @@ import MHS_Ots
 # Número da versão do app - um lugar só pra atualizar a cada release (título
 # da janela, fala de abertura, e a tela de Changelog que aparece sozinha na
 # primeira vez que essa versão é aberta, ver mostrar_changelog_se_necessario).
-VERSAO_APP = "2.9"
+VERSAO_APP = "2.9.1"
 
 # Nome do repositório no GitHub (github.com/MHS-Softwares/<REPO_GITHUB>) -
 # usado por verificar_atualizacoes_ao_iniciar / SettingsDialog pra consultar
@@ -59,6 +59,14 @@ REPO_GITHUB = "MHS-Style-Creator"
 from MHS_Utils import MENSAGEM_APOIO
 
 CHANGELOG_TEXTS = {
+    "2.9.1": (
+        "- Corrigido: ao trocar de seção com o ritmo tocando, podia soar a seção anterior no lugar da escolhida (você selecionava o Main B e continuava ouvindo o Main A), principalmente depois de bastante edição ou em estilos cheios de dados. Parar e tocar de novo resolvia só até a troca seguinte.\n"
+        "- Corrigido: trocar de seção bem na virada do loop, ou enquanto uma gravação era salva, não deixa mais a seção nova sem os timbres e ajustes dela, nem volta para a anterior.\n"
+        "- Melhorado: a volta do loop ficou bem mais parecida com a do teclado. O programa não repete mais, no começo da seção, o que o teclado já tem, então o espaço entre o prato do fim e o começo da volta diminuiu, e o atraso não se acumula de uma volta para outra. A troca de seção também ficou mais enxuta, sem cortar as notas que ainda estão soando.\n"
+        "- Corrigido: na volta do loop, notas (como as do Pad) não ficam mais presas.\n"
+        "- Melhorado: mais e menos nas colunas (Volume, Pan, Reverb, Transpose e as outras) com várias tracks selecionadas respondem na hora. Toques seguidos na mesma coluna e nas mesmas tracks viram um passo só do Ctrl+Z.\n"
+        "- Cada Play agora devolve ao teclado o ajuste de Drum Setup do SInt."
+    ),
     "2.9": (
         "- Melhorado: a volta do loop ficou bem mais parecida com a do teclado. O programa não repete mais, no começo da seção, o que o teclado já tem, então o espaço entre o prato do fim e o começo da volta diminuiu, e o atraso não se acumula de uma volta para outra. A troca de seção também ficou mais enxuta, sem cortar as notas que ainda estão soando.\n"
         "- Corrigido: na volta do loop, notas (como as do Pad) não ficam mais presas.\n"
@@ -6400,9 +6408,11 @@ class StyleCreatorFrame(wx.Frame):
             # `self.sections_info` visível na ordem física por um instante
             # é uma pegadinha à toa - mais barato eliminar de vez.
             self.sections_info = self.build_full_section_list(self._secoes_de_track(self.merged_track_cache))
-            self.prepare_section_cache(force_idx=idx)
+            # A tela pode ter trocado de seção enquanto a gravação era salva: o que toca e o que fica selecionado é a
+            # seção de AGORA, não a de quando a chamada começou (senão voltava a tocar a anterior).
+            self.prepare_section_cache(force_idx=getattr(self, '_active_section_idx', idx))
             wx.CallAfter(self.atualizar_titulo)
-            wx.CallAfter(self.refresh_section_list, False, idx)
+            wx.CallAfter(lambda: self.refresh_section_list(False, getattr(self, '_active_section_idx', idx)))
             wx.CallAfter(self.update_mixer_list)
             wx.CallAfter(falar, "Gravação salva.", imediato=True)
         else:
@@ -9327,12 +9337,19 @@ class StyleCreatorFrame(wx.Frame):
     def silence_channel(self, channel):
         self.midi_engine.silence_channel(channel)
     def prepare_section_cache(self, force_idx=None):
-        if wx.IsMainThread():
+        na_tela = wx.IsMainThread()
+        if na_tela:
             idx = force_idx if force_idx is not None else self.sectionList.GetSelection()
-            self._active_section_idx = idx
         else:
             idx = force_idx if force_idx is not None else getattr(self, '_active_section_idx', 0)
-            
+        self._montar_cache_da_secao(idx)
+        # O número da seção só muda DEPOIS que as mensagens dela estão prontas: o motor MIDI (outra thread) olha esse
+        # número a cada 1 ms e, ao ver a mudança, já sai tocando current_section_msgs. Publicado antes, ele tocava a
+        # seção ANTERIOR no lugar da escolhida, tanto mais quanto mais dados o estilo tinha.
+        if na_tela:
+            self._active_section_idx = idx
+
+    def _montar_cache_da_secao(self, idx):
         secs = getattr(self, 'sections_info', [])
         if idx == wx.NOT_FOUND or not secs or not (0 <= idx < len(secs)):
             self.current_section_msgs = []
@@ -9387,7 +9404,8 @@ class StyleCreatorFrame(wx.Frame):
     def get_current_absolute_tick(self):
         if wx.IsMainThread():
             idx = self.sectionList.GetSelection()
-            self._active_section_idx = idx
+            # Tocando, quem publica a seção é só o prepare_section_cache (junto com as mensagens dela).
+            if not self.playing: self._active_section_idx = idx
         else:
             idx = getattr(self, '_active_section_idx', 0)
             
